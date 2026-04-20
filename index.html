@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0">
+<title>수배 차량 감지 시스템</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;900&family=Orbitron:wght@700;900&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg: #0a0e17;
+    --panel: rgba(10, 14, 23, 0.85);
+    --accent: #00e5ff;
+    --danger: #ff1744;
+    --danger-glow: rgba(255, 23, 68, 0.4);
+    --success: #00e676;
+    --text: #e0e6f0;
+    --text-dim: #6b7a99;
+    --border: rgba(0, 229, 255, 0.15);
+  }
+
+  body {
+    font-family: 'Noto Sans KR', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100dvh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Header */
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    z-index: 10;
+    flex-shrink: 0;
+  }
+  .header-title {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 14px;
+    font-weight: 900;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    text-shadow: 0 0 12px rgba(0,229,255,0.5);
+  }
+  .status-badge {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-dim);
+  }
+  .status-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--text-dim);
+    transition: background 0.3s;
+  }
+  .status-dot.active {
+    background: var(--success);
+    box-shadow: 0 0 8px rgba(0,230,118,0.6);
+    animation: pulse-dot 1.5s infinite;
+  }
+  @keyframes pulse-dot {
+    0%,100% { opacity:1; }
+    50% { opacity:0.4; }
+  }
+
+  /* Camera */
+  .camera-wrap {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background: #000;
+  }
+  #video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  /* Scan overlay */
+  .scan-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .scan-frame {
+    width: 85%;
+    max-width: 400px;
+    height: 90px;
+    border: 2px solid var(--accent);
+    border-radius: 12px;
+    position: relative;
+    box-shadow: 0 0 20px rgba(0,229,255,0.15), inset 0 0 20px rgba(0,229,255,0.05);
+  }
+  .scan-frame::before {
+    content: '';
+    position: absolute;
+    top: -1px;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    animation: scan-line 2s ease-in-out infinite;
+    border-radius: 2px;
+  }
+  @keyframes scan-line {
+    0% { top: -1px; }
+    50% { top: calc(100% - 2px); }
+    100% { top: -1px; }
+  }
+  .scan-label {
+    position: absolute;
+    top: -28px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-family: 'Orbitron', sans-serif;
+    font-size: 10px;
+    color: var(--accent);
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    text-shadow: 0 0 8px rgba(0,229,255,0.5);
+  }
+  .scan-frame .corner {
+    position: absolute;
+    width: 18px; height: 18px;
+    border-color: var(--accent);
+    border-style: solid;
+    border-width: 0;
+  }
+  .corner.tl { top:-2px; left:-2px; border-top-width:3px; border-left-width:3px; border-radius: 4px 0 0 0; }
+  .corner.tr { top:-2px; right:-2px; border-top-width:3px; border-right-width:3px; border-radius: 0 4px 0 0; }
+  .corner.bl { bottom:-2px; left:-2px; border-bottom-width:3px; border-left-width:3px; border-radius: 0 0 0 4px; }
+  .corner.br { bottom:-2px; right:-2px; border-bottom-width:3px; border-right-width:3px; border-radius: 0 0 4px 0; }
+
+  /* HUD info */
+  .hud-info {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    font-family: 'Orbitron', sans-serif;
+    font-size: 10px;
+    color: var(--accent);
+    opacity: 0.6;
+    letter-spacing: 1px;
+  }
+
+  /* Bottom panel */
+  .bottom-panel {
+    flex-shrink: 0;
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    backdrop-filter: blur(20px);
+    padding: 12px 16px;
+    max-height: 45dvh;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  /* Controls */
+  .controls {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .btn {
+    flex: 1;
+    padding: 12px;
+    border: none;
+    border-radius: 10px;
+    font-family: 'Noto Sans KR', sans-serif;
+    font-weight: 700;
+    font-size: 14px;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .btn-start {
+    background: linear-gradient(135deg, var(--accent), #0091ea);
+    color: var(--bg);
+  }
+  .btn-start:active { transform: scale(0.97); }
+  .btn-start.running {
+    background: linear-gradient(135deg, var(--danger), #d50000);
+    color: #fff;
+  }
+  .btn-db {
+    flex: 0 0 48px;
+    height: 48px;
+    background: rgba(0,229,255,0.1);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    font-size: 20px;
+    border-radius: 10px;
+  }
+
+  /* Detection result */
+  .detected-plate {
+    display: none;
+    padding: 12px;
+    border-radius: 10px;
+    border: 1px solid var(--danger);
+    background: rgba(255,23,68,0.08);
+    animation: alert-flash 0.5s ease 3;
+  }
+  .detected-plate.show { display: block; }
+  @keyframes alert-flash {
+    0%,100% { background: rgba(255,23,68,0.08); }
+    50% { background: rgba(255,23,68,0.2); }
+  }
+  .plate-number {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 22px;
+    font-weight: 900;
+    color: var(--danger);
+    text-shadow: 0 0 15px var(--danger-glow);
+    margin-bottom: 4px;
+  }
+  .plate-reason {
+    font-size: 13px;
+    color: var(--text);
+    line-height: 1.5;
+  }
+  .plate-reason .tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    margin-right: 6px;
+  }
+  .tag-crime { background: var(--danger); color: #fff; }
+  .tag-news { background: #ff9100; color: #fff; }
+
+  /* Log */
+  .log-area {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-height: 0;
+  }
+  .log-entry {
+    font-size: 11px;
+    color: var(--text-dim);
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: rgba(255,255,255,0.03);
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+  }
+  .log-entry .time {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 9px;
+    color: var(--accent);
+    opacity: 0.5;
+    flex-shrink: 0;
+  }
+  .log-entry.alert {
+    color: var(--danger);
+    background: rgba(255,23,68,0.08);
+    font-weight: 700;
+  }
+
+  /* DB Modal */
+  .modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.7);
+    z-index: 100;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .modal-overlay.show { display: flex; }
+  .modal {
+    background: var(--bg);
+    border-radius: 20px 20px 0 0;
+    width: 100%;
+    max-width: 500px;
+    max-height: 80dvh;
+    padding: 20px;
+    border: 1px solid var(--border);
+    border-bottom: none;
+    overflow-y: auto;
+  }
+  .modal h3 {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 14px;
+    color: var(--accent);
+    margin-bottom: 16px;
+    letter-spacing: 2px;
+  }
+  .db-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .db-table th {
+    font-size: 10px;
+    color: var(--text-dim);
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+  .db-table td {
+    font-size: 12px;
+    padding: 8px;
+    border-bottom: 1px solid rgba(255,255,255,0.03);
+  }
+  .db-table td:first-child {
+    font-family: 'Orbitron', sans-serif;
+    font-weight: 700;
+    color: var(--danger);
+  }
+  .modal-close {
+    margin-top: 12px;
+    width: 100%;
+    padding: 12px;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  /* Canvas for OCR */
+  #captureCanvas { display: none; }
+
+  /* Fullscreen alert overlay */
+  .alert-overlay {
+    display: none;
+    position: absolute;
+    inset: 0;
+    border: 4px solid var(--danger);
+    border-radius: 0;
+    pointer-events: none;
+    z-index: 5;
+    animation: border-flash 0.3s ease 5;
+  }
+  .alert-overlay.show { display: block; }
+  @keyframes border-flash {
+    0%,100% { border-color: var(--danger); }
+    50% { border-color: transparent; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div class="header">
+  <div class="header-title">🚔 수배차량 감지</div>
+  <div class="status-badge">
+    <div class="status-dot" id="statusDot"></div>
+    <span id="statusText">대기중</span>
+  </div>
+</div>
+
+<!-- Camera -->
+<div class="camera-wrap">
+  <video id="video" autoplay playsinline muted></video>
+  <div class="scan-overlay">
+    <div class="scan-frame">
+      <div class="scan-label">번호판 인식 영역</div>
+      <div class="corner tl"></div>
+      <div class="corner tr"></div>
+      <div class="corner bl"></div>
+      <div class="corner br"></div>
+    </div>
+  </div>
+  <div class="hud-info" id="hudInfo">FPS: -- | 스캔: 0</div>
+  <div class="alert-overlay" id="alertOverlay"></div>
+</div>
+
+<!-- Bottom Panel -->
+<div class="bottom-panel">
+  <div class="controls">
+    <button class="btn btn-start" id="btnStart" onclick="toggleScanning()">
+      <span>▶</span> 감지 시작
+    </button>
+    <button class="btn btn-db" onclick="toggleModal()">📋</button>
+  </div>
+
+  <div class="detected-plate" id="detectedPlate">
+    <div class="plate-number" id="plateNumber"></div>
+    <div class="plate-reason" id="plateReason"></div>
+  </div>
+
+  <div class="log-area" id="logArea">
+    <div class="log-entry">
+      <span class="time">--:--</span>
+      <span>시스템 준비 완료. 감지 시작 버튼을 누르세요.</span>
+    </div>
+  </div>
+</div>
+
+<!-- DB Modal -->
+<div class="modal-overlay" id="modal" onclick="toggleModal()">
+  <div class="modal" onclick="event.stopPropagation()">
+    <h3>📋 수배 차량 DB</h3>
+    <table class="db-table">
+      <thead>
+        <tr><th>번호판</th><th>유형</th><th>사유</th></tr>
+      </thead>
+      <tbody id="dbTableBody"></tbody>
+    </table>
+    <button class="modal-close" onclick="toggleModal()">닫기</button>
+  </div>
+</div>
+
+<canvas id="captureCanvas"></canvas>
+
+<script>
+// ═══════════════════════════════════════════
+// 수배 차량 데이터베이스 (시뮬레이션)
+// ═══════════════════════════════════════════
+const WANTED_DB = [
+  { plate: "12가3456", type: "crime", category: "범죄", reason: "절도 혐의 수배 차량 — 서울 강남경찰서 수배" },
+  { plate: "34나5678", type: "crime", category: "범죄", reason: "음주운전 도주 차량 — 대전 서부경찰서 수배" },
+  { plate: "56다7890", type: "news",  category: "기사", reason: "보험사기 관련 뉴스 보도 차량" },
+  { plate: "78라1234", type: "crime", category: "범죄", reason: "뺑소니 사고 수배 — 경기 수원경찰서" },
+  { plate: "90마5678", type: "news",  category: "기사", reason: "대포차 의심 차량 — KBS 뉴스 보도" },
+  { plate: "11바9012", type: "crime", category: "범죄", reason: "마약 운반 혐의 수배 — 부산 해운대경찰서" },
+  { plate: "23사3456", type: "news",  category: "기사", reason: "무등록 영업 차량 — MBC 뉴스 보도" },
+  { plate: "45아7890", type: "crime", category: "범죄", reason: "사기 혐의 수배 — 인천 남동경찰서" },
+];
+
+// ═══════════════════════════════════════════
+// 앱 상태
+// ═══════════════════════════════════════════
+let isScanning = false;
+let scanInterval = null;
+let scanCount = 0;
+let worker = null;
+let lastSpoken = "";
+let lastSpokenTime = 0;
+
+const video = document.getElementById('video');
+const canvas = document.getElementById('captureCanvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+// ═══════════════════════════════════════════
+// DB 테이블 렌더링
+// ═══════════════════════════════════════════
+function renderDB() {
+  const tbody = document.getElementById('dbTableBody');
+  tbody.innerHTML = WANTED_DB.map(w => `
+    <tr>
+      <td>${w.plate}</td>
+      <td><span class="tag ${w.type === 'crime' ? 'tag-crime' : 'tag-news'}">${w.category}</span></td>
+      <td style="color:var(--text-dim)">${w.reason}</td>
+    </tr>
+  `).join('');
+}
+renderDB();
+
+function toggleModal() {
+  document.getElementById('modal').classList.toggle('show');
+}
+
+// ═══════════════════════════════════════════
+// 카메라 시작
+// ═══════════════════════════════════════════
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+    });
+    video.srcObject = stream;
+    await video.play();
+    addLog("카메라 활성화 완료");
+    return true;
+  } catch(e) {
+    addLog("⚠ 카메라 접근 실패: " + e.message);
+    alert("카메라 접근 권한이 필요합니다.\n설정에서 카메라 권한을 허용해주세요.");
+    return false;
+  }
+}
+
+// ═══════════════════════════════════════════
+// Tesseract 초기화
+// ═══════════════════════════════════════════
+async function initTesseract() {
+  addLog("OCR 엔진 초기화 중...");
+  try {
+    worker = await Tesseract.createWorker('kor+eng', 1, {
+      logger: () => {}
+    });
+    await worker.setParameters({
+      tessedit_char_whitelist: '0123456789가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허고노도로모보소오조초코토포호구누두루무부수우주추쿠투푸후배',
+      tessedit_pageseg_mode: '7',
+    });
+    addLog("OCR 엔진 준비 완료 ✓");
+    return true;
+  } catch(e) {
+    addLog("⚠ OCR 초기화 실패: " + e.message);
+    return false;
+  }
+}
+
+// ═══════════════════════════════════════════
+// 스캔 토글
+// ═══════════════════════════════════════════
+async function toggleScanning() {
+  const btn = document.getElementById('btnStart');
+  const dot = document.getElementById('statusDot');
+  const txt = document.getElementById('statusText');
+
+  if (isScanning) {
+    isScanning = false;
+    clearInterval(scanInterval);
+    btn.innerHTML = '<span>▶</span> 감지 시작';
+    btn.classList.remove('running');
+    dot.classList.remove('active');
+    txt.textContent = '대기중';
+    addLog("감지 중지됨");
+    return;
+  }
+
+  btn.innerHTML = '⏳ 준비중...';
+  btn.disabled = true;
+
+  const camOk = await startCamera();
+  if (!camOk) { btn.disabled = false; btn.innerHTML = '<span>▶</span> 감지 시작'; return; }
+
+  if (!worker) {
+    const ocrOk = await initTesseract();
+    if (!ocrOk) { btn.disabled = false; btn.innerHTML = '<span>▶</span> 감지 시작'; return; }
+  }
+
+  isScanning = true;
+  btn.disabled = false;
+  btn.innerHTML = '<span>⏹</span> 감지 중지';
+  btn.classList.add('running');
+  dot.classList.add('active');
+  txt.textContent = '감지중';
+  addLog("🔍 수배 차량 감지 시작");
+
+  // 2초마다 캡처 & OCR
+  scanInterval = setInterval(captureAndRecognize, 2000);
+}
+
+// ═══════════════════════════════════════════
+// 캡처 → OCR → 수배 대조
+// ═══════════════════════════════════════════
+async function captureAndRecognize() {
+  if (!isScanning || !worker) return;
+
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return;
+
+  // 중앙 영역만 크롭 (번호판 인식 영역)
+  const cropW = vw * 0.85;
+  const cropH = vh * 0.2;
+  const cropX = (vw - cropW) / 2;
+  const cropY = (vh - cropH) / 2;
+
+  canvas.width = cropW;
+  canvas.height = cropH;
+
+  // 전처리: 대비 강화
+  ctx.filter = 'contrast(1.8) grayscale(1) brightness(1.2)';
+  ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+  ctx.filter = 'none';
+
+  scanCount++;
+  document.getElementById('hudInfo').textContent = `FPS: ${(1/2).toFixed(1)} | 스캔: ${scanCount}`;
+
+  try {
+    const { data } = await worker.recognize(canvas);
+    const rawText = data.text.trim();
+
+    if (rawText.length > 0) {
+      // 한국 번호판 패턴: 숫자2~3 + 한글1 + 숫자4
+      const platePatterns = extractPlates(rawText);
+
+      for (const plate of platePatterns) {
+        addLog(`인식: ${plate}`);
+        checkWanted(plate);
+      }
+
+      // 패턴 매치 안 되어도 DB 직접 대조 (부분 매칭)
+      if (platePatterns.length === 0 && rawText.length >= 4) {
+        const cleaned = rawText.replace(/\s+/g, '');
+        for (const w of WANTED_DB) {
+          const wClean = w.plate.replace(/\s+/g, '');
+          // 70% 이상 문자 일치 시
+          if (similarity(cleaned, wClean) > 0.6) {
+            addLog(`유사 인식: ${cleaned} → ${w.plate}`);
+            triggerAlert(w);
+            break;
+          }
+        }
+      }
+    }
+  } catch(e) {
+    // OCR 에러 무시 (계속 스캔)
+  }
+}
+
+// 번호판 패턴 추출
+function extractPlates(text) {
+  const cleaned = text.replace(/\s+/g, '');
+  const pattern = /\d{2,3}[가-힣]\d{4}/g;
+  const matches = cleaned.match(pattern) || [];
+  return [...new Set(matches)];
+}
+
+// 문자열 유사도
+function similarity(a, b) {
+  if (a.length === 0 || b.length === 0) return 0;
+  let matches = 0;
+  const shorter = a.length < b.length ? a : b;
+  const longer = a.length < b.length ? b : a;
+  for (let i = 0; i < shorter.length; i++) {
+    if (longer.includes(shorter[i])) matches++;
+  }
+  return matches / longer.length;
+}
+
+// 수배 DB 대조
+function checkWanted(plate) {
+  const cleaned = plate.replace(/\s+/g, '');
+  for (const w of WANTED_DB) {
+    if (w.plate.replace(/\s+/g, '') === cleaned) {
+      triggerAlert(w);
+      return;
+    }
+  }
+}
+
+// ═══════════════════════════════════════════
+// 수배 차량 발견 경고
+// ═══════════════════════════════════════════
+function triggerAlert(wanted) {
+  const now = Date.now();
+  // 같은 번호판 10초 내 중복 경고 방지
+  if (wanted.plate === lastSpoken && now - lastSpokenTime < 10000) return;
+  lastSpoken = wanted.plate;
+  lastSpokenTime = now;
+
+  // UI 경고 표시
+  const el = document.getElementById('detectedPlate');
+  const tagClass = wanted.type === 'crime' ? 'tag-crime' : 'tag-news';
+  document.getElementById('plateNumber').textContent = `🚨 ${wanted.plate}`;
+  document.getElementById('plateReason').innerHTML = `
+    <span class="tag ${tagClass}">${wanted.category}</span>
+    ${wanted.reason}
+  `;
+  el.classList.add('show');
+
+  // 화면 빨간 테두리 깜빡임
+  const overlay = document.getElementById('alertOverlay');
+  overlay.classList.remove('show');
+  void overlay.offsetWidth;
+  overlay.classList.add('show');
+  setTimeout(() => overlay.classList.remove('show'), 2000);
+
+  // 로그
+  addLog(`🚨 수배 차량 발견! ${wanted.plate}`, true);
+
+  // 음성 알림
+  speakAlert(wanted);
+}
+
+// ═══════════════════════════════════════════
+// 음성 알림 (한국어 TTS)
+// ═══════════════════════════════════════════
+function speakAlert(wanted) {
+  if (!('speechSynthesis' in window)) return;
+
+  window.speechSynthesis.cancel();
+
+  const plateSpoken = wanted.plate.split('').join(' ');
+
+  const msg = new SpeechSynthesisUtterance(
+    `경고! 수배 차량이 감지되었습니다. 차량 번호 ${plateSpoken}. ${wanted.reason}. 즉시 확인 바랍니다.`
+  );
+  msg.lang = 'ko-KR';
+  msg.rate = 0.95;
+  msg.pitch = 1.0;
+  msg.volume = 1.0;
+
+  // 한국어 음성 선택
+  const voices = window.speechSynthesis.getVoices();
+  const koVoice = voices.find(v => v.lang.startsWith('ko'));
+  if (koVoice) msg.voice = koVoice;
+
+  window.speechSynthesis.speak(msg);
+}
+
+// 음성 목록 로드
+if ('speechSynthesis' in window) {
+  speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices();
+  speechSynthesis.getVoices();
+}
+
+// ═══════════════════════════════════════════
+// 로그
+// ═══════════════════════════════════════════
+function addLog(message, isAlert = false) {
+  const area = document.getElementById('logArea');
+  const now = new Date();
+  const time = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+
+  const div = document.createElement('div');
+  div.className = `log-entry${isAlert ? ' alert' : ''}`;
+  div.innerHTML = `<span class="time">${time}</span><span>${message}</span>`;
+  area.appendChild(div);
+  area.scrollTop = area.scrollHeight;
+
+  // 로그 50개 제한
+  while (area.children.length > 50) area.removeChild(area.firstChild);
+}
+
+// ═══════════════════════════════════════════
+// 데모: 시뮬레이션 모드 (카메라 없을 때 테스트)
+// ═══════════════════════════════════════════
+let demoTimer = null;
+function startDemo() {
+  if (demoTimer) return;
+  addLog("📌 데모 모드 — 10초 후 수배 차량 시뮬레이션");
+  let count = 0;
+  demoTimer = setInterval(() => {
+    if (!isScanning) { clearInterval(demoTimer); demoTimer = null; return; }
+    const randomWanted = WANTED_DB[count % WANTED_DB.length];
+    addLog(`[데모] 인식: ${randomWanted.plate}`);
+    triggerAlert(randomWanted);
+    count++;
+    if (count >= 3) { clearInterval(demoTimer); demoTimer = null; }
+  }, 10000);
+}
+
+// 카메라 실패 시 자동 데모
+const origStartCamera = startCamera;
+startCamera = async function() {
+  const ok = await origStartCamera();
+  if (!ok) {
+    addLog("ℹ 카메라 없음 — 데모 모드로 전환");
+    startDemo();
+    return true; // 계속 진행 허용
+  }
+  return ok;
+};
+</script>
+</body>
+</html>
